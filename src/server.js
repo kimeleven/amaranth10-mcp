@@ -1,4 +1,4 @@
-// The MCP server: 33 tools with their names, descriptions, annotations and parameters, each one
+// The MCP server: 36 tools with their names, descriptions, annotations and parameters, each one
 // call through a shared Groupware. stdout carries MCP only.
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { Groupware } from "./client.js";
 import * as read from "./read.js";
+import * as ext from "./approval_ext.js";
 import * as write from "./write.js";
 
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -150,6 +151,14 @@ const TOOLS = [
     + "start/end는 'YYYY-MM-DD', 생략하면 올해. doc_id·form_id는 approval_read에 쓴다."],
   ["approval_read", OPENS, read.fetchApproval, { doc_id: strOrInt, form_id: strOrInt },
     "전자결재 문서 상세: 결재선과 본문 텍스트. 미결·수신참조 문서를 열면 기안자에게 열람으로 보일 수 있다."],
+  ["approval_items", OPENS, ext.fetchApprovalItems, { doc_id: strOrInt, form_id: strOrInt, open: flag },
+    "[주의: 읽기 전용이지만 본문을 열면 기안자에게 열람 흔적이 남을 수 있음] 전자결재 본문의 품목 표(품목·규격·수량·단위·단가·금액·납기·비고)를 JSON으로 뽑는다. "
+    + "open=true를 명시해야 문서를 연다(기본은 열지 않고 안내만). 표 헤더 변형(품 목, 단가(원) 등)을 인식하고, 못 뽑으면 ok=false와 원문(raw_text)을 돌려준다. "
+    + "결재 승인·반려·수정은 하지 않는다. 목록·메타만 필요하면 approval_list."],
+  ["approval_files", OPENS, ext.fetchApprovalFiles, { doc_id: strOrInt, form_id: strOrInt, open: flag },
+    "[주의: 문서를 열어 열람 흔적이 남을 수 있음] 전자결재 문서의 첨부파일 목록(file_id·이름·크기). open=true를 명시해야 연다. 받기는 approval_file_download."],
+  ["approval_file_download", OPENS, ext.downloadApprovalFile, { doc_id: strOrInt, form_id: strOrInt, file_id: z.string(), open: flag },
+    "[주의: 열람 흔적이 남을 수 있음] 전자결재 첨부파일을 임시 폴더에 저장하고 경로(saved_to)를 돌려준다. open=true 명시 필요. file_id는 approval_files의 값."],
   ["drive_list", READ_ONLY, read.fetchDrive,
     { folder: orNone(z.string()), query: str(""), page: int(1), count: int(30) },
     "원챔버 드라이브의 폴더와 파일 목록. folder를 생략하면 내 드라이브와 전사문서함의 맨 위 폴더, 주면 그 폴더 안.\n"
