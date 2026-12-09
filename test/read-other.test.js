@@ -8,7 +8,7 @@ import { basename, dirname } from "node:path";
 import { GroupwareError } from "../src/client.js";
 import {
   fetchApproval, fetchApprovals, fetchDeptMembers, fetchDrive, fetchLeaveBalance, fetchLeaveRequests,
-  fetchMyReservations, fetchResourceSchedule, fetchResources, fetchSchedule, readDriveFile, resolveAttendees,
+  downloadApprovalAttachments, fetchMyReservations, fetchResourceSchedule, fetchResources, fetchSchedule, readDriveFile, resolveAttendees,
   searchPeople, toApiDay, toApiDt,
 } from "../src/read.js";
 
@@ -332,7 +332,7 @@ test("fetchApproval reads the viewer: the document's own line, not the reader's"
   assert.deepEqual(out, { title: "노트북 교체 품의", status: "종결", drafter: "김민상", dept: "AI팀", form: "품의서",
     approval_line: [{ order: 1, step: "결재", name: "김민상", duty: "팀장", dept: "AI팀" },
       { order: 2, step: "결재", name: "임대근", duty: "대표이사", dept: "본사" }],
-    attachments: 2, body: "구매 목적: 교체" });
+    attachments: 2, attachment_files: [], body: "구매 목적: 교체" });
 });
 
 test("fetchApproval refuses a reply with neither title nor line", async () => {
@@ -418,4 +418,35 @@ test("resource and schedule listings read an empty reply as no rows", async () =
   for (const data of [null, {}, [], { resultList: null, resourceSearchList: null }, { resultList: {}, resourceSearchList: {} }]) {
     for (const call of listings(() => data)) assert.deepEqual(await call, [], JSON.stringify(data));
   }
+});
+
+// ---- approval attachments
+test("downloadApprovalAttachments lists from the viewer and pulls each file from ecm001A03 as EAP", async (t) => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === "/eap/eap111A04") {
+      calls.push([path, JSON.parse(init.body).doc_id]);
+      return new Response(JSON.stringify({ resultCode: 0, resultData: { docTitle: "구매요청", line: [{}],
+        fileList: [{ fileKey: 11, fileNm: "견적서", fileExtsn: "pdf" }, { fileKey: 12, fileNm: "사진", fileExtsn: "png" }] } }));
+    }
+    const fd = init.body;
+    calls.push([path, fd.get("moduleGbn"), fd.get("fileSn"), JSON.parse(fd.get("authKeyMap"))]);
+    const n = fd.get("fileSn") === "11" ? "견적서.pdf" : "../사진.png";
+    return attachment(Buffer.from("x" + fd.get("fileSn")), n)();
+  };
+  const out = await downloadApprovalAttachments(RES, { doc_id: 9, form_id: 67 }, { fetch });
+  t.after(() => rmSync(dirname(out.files[0].saved_to), { recursive: true, force: true }));
+  assert.equal(out.title, "구매요청");
+  assert.deepEqual(out.files.map((f) => [f.name, f.size, basename(f.saved_to)]), [["견적서.pdf", 3, "견적서.pdf"], ["../사진.png", 3, ".._사진.png"]]);
+  assert.deepEqual(calls[1], ["/ecm/ecm001A03", "EAP", "11", { compSeq: "1000", empSeq: "E1", docId: "9", migYn: "0" }]);
+  const one = await downloadApprovalAttachments(RES, { doc_id: 9, form_id: 67, file: 2 }, { fetch });
+  t.after(() => rmSync(dirname(one.files[0].saved_to), { recursive: true, force: true }));
+  assert.deepEqual(one.files.map((f) => f.size), [3]);
+  await assert.rejects(downloadApprovalAttachments(RES, { doc_id: 9, form_id: 67, file: "없음" }, { fetch }), isGw(/1\. 견적서\.pdf, 2\. 사진\.png/));
+});
+
+test("downloadApprovalAttachments: no document is an error, no attachments is an empty list", async () => {
+  await assert.rejects(downloadApprovalAttachments(RES, { doc_id: 1, form_id: 1 }, { fetch: fake(() => ({})).fetch }), isGw(/찾을 수 없습니다/));
+  assert.deepEqual(await downloadApprovalAttachments(RES, { doc_id: 1, form_id: 1 }, { fetch: fake(() => ({ docTitle: "t", fileList: [] })).fetch }), { title: "t", files: [] });
 });

@@ -530,6 +530,8 @@ export async function fetchApproval(session, { doc_id, form_id } = {}, { fetch }
       dept: s.dept_nm || "",
     })),
     attachments: data.attachCnt ?? null,
+    attachment_files: (Array.isArray(data.fileList) ? data.fileList : []).map((f) => ({
+      name: `${f.fileNm || f.dispFileNm || ""}${f.fileExtsn ? `.${f.fileExtsn}` : ""}`, size: f.fileSize ?? null })),
     // contents is the whole form with its sign table; docContents is the body
     body: clean(data.docContents),
   };
@@ -556,17 +558,29 @@ export async function fetchDrive(session, { folder = null, query = "", page = 1,
 
 const TEXT = /\.(txt|md|csv|tsv|json|xml|log)$/i;
 
+// the name from a download's content-disposition (filename*=UTF-8''...), else fallback
+function nameOf(disposition, fallback) {
+  try {
+    return decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] ?? "") || fallback;
+  } catch {
+    return fallback;   // a bad escape
+  }
+}
+
+// bytes into dir under name, kept inside dir (the groupware's name must not climb out)
+function saveIn(dir, name, fallback, bytes) {
+  const safe = String(name).replace(/[\\/\0]/g, "_");
+  const path = join(dir, [".", "..", ""].includes(safe) ? String(fallback) : safe);
+  writeFileSync(path, bytes);
+  return path;
+}
+
 // the file into a fresh temp directory under its own name; a UTF-8 text file's text comes back too
 export async function readDriveFile(session, { uid } = {}, { fetch } = {}) {
   const { bytes, disposition } = await request(session, "/ecm/ecm017A02", { docUIDs: String(uid) }, { fetch, file: true }) || {};
   if (!Buffer.isBuffer(bytes)) throw new GroupwareError(`파일(uid ${uid})을 받지 못했습니다. drive_list의 파일 uid인지 확인해 주세요.`);
-  let name = String(uid);
-  try {
-    name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] ?? "") || name;
-  } catch {}   // a bad escape: the uid names it
-  const safe = name.replace(/[\\/\0]/g, "_");   // the groupware's name must not climb out of the directory
-  const path = join(mkdtempSync(join(tmpdir(), "amaranth10-drive-")), [".", ".."].includes(safe) ? String(uid) : safe);
-  writeFileSync(path, bytes);
+  const name = nameOf(disposition, String(uid));
+  const path = saveIn(mkdtempSync(join(tmpdir(), "amaranth10-drive-")), name, uid, bytes);
   const out = { name, size: bytes.length, saved_to: path };
   if (TEXT.test(name)) {
     try {
@@ -575,4 +589,40 @@ export async function readDriveFile(session, { uid } = {}, { fetch } = {}) {
     } catch {}   // not UTF-8 (an EUC-KR csv): the saved file only
   }
   return out;
+}
+
+// ---- approval attachments. The viewer (eap111A04) lists them in fileList; each comes from ecm001A03 as
+// multipart: moduleGbn EAP, fileSn = the fileKey, authKeyMap {compSeq, empSeq (the reader), docId, migYn "0"}
+// (the web client's approval popup, live 2026-12-10). Other moduleGbn or authKeyMap shapes are refused.
+const fileLabel = (f) => `${f.fileNm || f.dispFileNm || f.fileKey}${f.fileExtsn ? `.${f.fileExtsn}` : ""}`;
+
+export async function downloadApprovalAttachments(session, { doc_id, form_id, file = null } = {}, { fetch } = {}) {
+  const data = (await request(session, "/eap/eap111A04", { doc_id: String(doc_id), form_id: String(form_id), bindType: "P",
+    doc_auth: "0", mode: "", approkey: "", spApprokey: "", docToken: "" }, { fetch })) || {};
+  if (!data.docTitle && !(data.line || []).length) {
+    throw new GroupwareError(`결재 문서(doc_id ${doc_id}, form_id ${form_id})를 찾을 수 없습니다. approval_list의 doc_id·form_id를 넣어 주세요.`);
+  }
+  const list = Array.isArray(data.fileList) ? data.fileList : [];
+  if (!list.length) return { title: data.docTitle || "", files: [] };
+  const pick = file === null || file === undefined ? "" : String(file).trim();
+  const wanted = !pick ? list
+    : list.filter((f, i) => String(i + 1) === pick || fileLabel(f) === pick || String(f.fileNm || "") === pick);
+  if (!wanted.length) {
+    throw new GroupwareError(`첨부 '${pick}'이(가) 없습니다. 이 문서의 첨부: ${list.map((f, i) => `${i + 1}. ${fileLabel(f)}`).join(", ")}`);
+  }
+  const { compSeq, empSeq } = session.user || {};
+  const dir = mkdtempSync(join(tmpdir(), "amaranth10-approval-"));
+  const files = [];
+  for (const f of wanted) {
+    const form = new FormData();
+    form.append("authKeyMap", JSON.stringify({ compSeq, empSeq, docId: String(doc_id), migYn: "0" }));
+    form.append("fileSn", String(f.fileKey));
+    form.append("moduleGbn", "EAP");
+    form.append("isPreview", "false");
+    const got = await request(session, "/ecm/ecm001A03", form, { fetch, file: true });
+    if (!Buffer.isBuffer(got?.bytes)) throw new GroupwareError(`첨부 '${fileLabel(f)}'을(를) 받지 못했습니다.`);
+    const name = nameOf(got.disposition, fileLabel(f));
+    files.push({ name, size: got.bytes.length, saved_to: saveIn(dir, name, f.fileKey, got.bytes) });
+  }
+  return { title: data.docTitle || "", files };
 }

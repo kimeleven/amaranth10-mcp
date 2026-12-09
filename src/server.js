@@ -1,4 +1,4 @@
-// The MCP server: 33 tools with their names, descriptions, annotations and parameters, each one
+// The MCP server: 34 tools with their names, descriptions, annotations and parameters, each one
 // call through a shared Groupware. stdout carries MCP only.
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -149,7 +149,12 @@ const TOOLS = [
     + "'reference'(수신참조, 나를 참조로 넣은 문서)·'approved'(기결, 내가 결재한 문서)·'completed'(완료, 내가 상신해 종결된 문서).\n"
     + "start/end는 'YYYY-MM-DD', 생략하면 올해. doc_id·form_id는 approval_read에 쓴다."],
   ["approval_read", OPENS, read.fetchApproval, { doc_id: strOrInt, form_id: strOrInt },
-    "전자결재 문서 상세: 결재선과 본문 텍스트. 미결·수신참조 문서를 열면 기안자에게 열람으로 보일 수 있다."],
+    "전자결재 문서 상세: 결재선과 본문 텍스트, 첨부 이름(attachment_files). 미결·수신참조 문서를 열면 기안자에게 열람으로 보일 수 있다. "
+    + "첨부 내용은 approval_attachments로 받는다."],
+  ["approval_attachments", OPENS, read.downloadApprovalAttachments, { doc_id: strOrInt, form_id: strOrInt, file: orNone(strOrInt) },
+    "전자결재 문서의 첨부파일을 받아 이 컴퓨터의 임시 폴더에 저장하고 파일마다 이름(name)·크기(size, 바이트)·경로(saved_to)를 돌려준다.\n"
+    + "doc_id·form_id는 approval_list의 값. file을 생략하면 첨부 전부, 주면 그 번호(1부터, approval_read의 attachment_files 순서)나 파일 이름 하나만.\n"
+    + "PDF·HWP·오피스·이미지는 내용을 풀지 않으니, 파일을 읽을 수 있는 클라이언트면 saved_to를 열어 읽고, 아니면 사용자에게 경로를 알려 줄 것."],
   ["drive_list", READ_ONLY, read.fetchDrive,
     { folder: orNone(z.string()), query: str(""), page: int(1), count: int(30) },
     "원챔버 드라이브의 폴더와 파일 목록. folder를 생략하면 내 드라이브와 전사문서함의 맨 위 폴더, 주면 그 폴더 안.\n"
