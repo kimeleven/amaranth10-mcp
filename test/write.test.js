@@ -857,6 +857,16 @@ test("leave request with a form: a declined form submits nothing, and confirm=tr
   await assert.rejects(leave(leaveApi({ lines: [SAVED[1]] }), {}, formOf().ask), rejectsWith(/본인 외 결재자가 있는/));
 });
 
+test("leave request with a form: a refusal by the groupware's own check is an error, the form is never opened", async () => {
+  for (const fail of [{ validateNew: () => new Response(JSON.stringify({ resultCode: 22023, resultMsg: "Insufficient" })) },
+    { validateNew: () => ({ minusAnnualUsedList: [{}] }) }]) {
+    const api = leaveApi({ fail }), form = formOf(FILLED);
+    await assert.rejects(leave(api, FILLED, form.ask), rejectsWith(/연차가 부족|minusAnnualUsedList/));
+    assert.equal(form.asked.length, 0);
+    assert.deepEqual(writes(api), []);
+  }
+});
+
 // ---- trip_request
 const TRIP = { kind: "시내출장", start: "2026-12-16", end: "2026-12-17", place: "고객사", purpose: "설치 지원", task: "장비 점검",
   transport: "기차", approval_line: "[개인]휴가" };

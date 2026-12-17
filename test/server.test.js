@@ -194,6 +194,20 @@ test("the leave tools ask through a form only when the client can show one, and 
   assert.deepEqual([plain.isError, texts(plain)[0][1]], [true, "id에는 leave_requests의 id('YYYYMMDD-번호')를 넣어 주세요."]);
 });
 
+test("AMARANTH10_ELICIT=0 never opens a form: the preview and confirm path instead", async () => {
+  const fake = fakeGroupware(() => ({ failCnt: 0 }));
+  const asked = [];
+  process.env.AMARANTH10_ELICIT = "0";
+  try {
+    const out = await (await connect(fake.gw, (p) => { asked.push(p); return { action: "decline" }; }))
+      .callTool({ name: "leave_cancel", arguments: {} });
+    assert.equal(asked.length, 0);
+    assert.deepEqual([out.isError, texts(out)[0][1]], [true, "id에는 leave_requests의 id('YYYYMMDD-번호')를 넣어 주세요."]);
+  } finally {
+    delete process.env.AMARANTH10_ELICIT;
+  }
+});
+
 // ---- the bin
 test("server mode writes nothing but MCP frames to stdout", async () => {
   // nothing answers at that address: the startup login is skipped and the server starts

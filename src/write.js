@@ -634,10 +634,10 @@ async function planAttend(session, spec, args, { fetch, now }) {
       datePeriod: { from: first, to: last }, repeatTp: "NONE", repeatFgList: [], employeeList: [employee],
       workTp: window?.workTp ?? null, holidayYn: "N", ...extra } }, { fetch, full: true });
   if (String(check.resultCode) !== "0") {
-    throw new GroupwareError(REFUSED[check.resultCode] ?? `신청할 수 없습니다(${check.resultMsg || check.resultCode}).`);
+    throw refused(REFUSED[check.resultCode] ?? `신청할 수 없습니다(${check.resultMsg || check.resultCode}).`);
   }
   const blocked = Object.entries(check.resultData || {}).filter(([, v]) => filled(v)).map(([k]) => k);
-  if (blocked.length) throw new GroupwareError(`신청할 수 없습니다(${blocked.join(", ")}).`);
+  if (blocked.length) throw refused(`신청할 수 없습니다(${blocked.join(", ")}).`);
   const items = rows.map((x) => ({ ...x, coCd, empCd, deptCd: employee.deptCd, deptNm: employee.deptNm,
     empNm: calc.empNm || employee.korNm, appRmkDc: reason }));
   const named = await request(session, "/human/attendapplication/0hr00011", { applicationList: items, employeeList: [employee] },
@@ -717,6 +717,10 @@ async function linkDraft(session, { code, form, title, line: chosen }, { coCd, a
 const discardLeave = (session, { coCd, appDt, appSq }, fetch) => writeOnce(session,
   "/human/attendapplication/deleteSubmittedApplicationList", [{ coCd, appDt, appSq }], "근태신청 삭제", { fetch });
 
+// the groupware's own check turned the values down (duplicate, short balance, minusAnnualUsedList ...): asking
+// the person again cannot fix that, and a form left open blocks the client's whole screen (live 2026-12-17)
+const refused = (msg) => Object.assign(new GroupwareError(msg), { refused: true });
+
 // ask: a client that can show a form; then the form, not confirm, decides
 async function requestAttend(session, spec, args, { fetch, now = () => new Date(), ask = null } = {}) {
   if (ask) return askAttend(session, spec, args, { fetch, now, ask });
@@ -757,7 +761,7 @@ async function askAttend(session, spec, args, { fetch, now, ask }) {
       message = `${spec.text(plan.preview)}\n\n값을 바꾸지 않고 승인하면 바로 상신되고 결재자에게 알림이 갑니다. `
         + "값을 바꾸면 다시 계산해 보여 드립니다.";
     } catch (e) {
-      if (e instanceof SessionError) throw e;
+      if (e instanceof SessionError || e?.refused) throw e;
       message = v.kind && v.start ? `${spec.name} 신청 내용을 확인해 주세요.\n${e.message}` : `${spec.name} 신청 내용을 입력해 주세요.`;
     }
     const r = await ask({ message, requestedSchema: spec.schema(codes, lines, v, base) });

@@ -216,13 +216,17 @@ const NOT_YET = "미리보기만 했고 아직 실행하지 않았습니다. 사
 // the tools that ask the person through a form (MCP elicitation) when the client can show one
 const ASKS = new Set([write.requestLeave, write.requestTrip, write.cancelLeave]);
 
+// AMARANTH10_ELICIT=0: never open a form, use the preview + confirm=true two-step instead. For unattended
+// sessions (a hub session driven from chat): an open form blocks the whole terminal until someone answers
+const formsOn = () => !/^(0|false|no|off)$/i.test(process.env.AMARANTH10_ELICIT ?? "");
+
 export function createServer(gw) {
   const server = new McpServer({ name: "amaranth10", version: VERSION });
   // a person filling in a form outlasts the SDK's 60 s request default; no answer is a no
   const elicit = (params) => server.server.elicitInput(params, { timeout: 15 * 60_000 }).catch(() => ({ action: "cancel" }));
   for (const [name, annotations, fn, inputSchema, description] of TOOLS) {
     server.registerTool(name, { description, inputSchema, annotations }, async (args) => {
-      const ask = ASKS.has(fn) && server.server.getClientCapabilities()?.elicitation?.form ? elicit : null;
+      const ask = ASKS.has(fn) && formsOn() && server.server.getClientCapabilities()?.elicitation?.form ? elicit : null;
       try {
         const out = await gw.call((session, fetch) => fn(session, args, { fetch, ask }));
         if ("confirm" in inputSchema && args.confirm !== true && !ask) return { content: [block(out), block(NOT_YET)] };
